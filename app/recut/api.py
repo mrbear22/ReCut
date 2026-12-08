@@ -1,13 +1,13 @@
 """Маршрути HTTP API інтерфейсу: кожен — коротка функція, вся робота — у своїх модулях.
 Функція отримує параметри запиту (GET — рядок запиту, POST — JSON) і повертає відповідь як дані (JSON) або Reply."""
-import base64, io, threading, webbrowser
+import base64, io, threading, time, webbrowser
 from datetime import datetime
 from . import brands, library
 from .analysis import AI, analyze
 from .art import art
 from .camera import detect_cam
 from .copies import prefetch
-from .core import CFG, CODE_VERSION, HttpError, is_url, PAD, PICKED, save_cfg, TASK
+from .core import CFG, CODE_VERSION, HttpError, is_url, PAD, PICKED, save_cfg, TASK, WINDOW
 from .fonts import FONTS, _fonts_ready
 from .media import duration, ffmpeg_ready, peaks, preview_mix, preview_video, probe
 from .model import merge_moments, merge_subs, needs_starter, starter
@@ -175,9 +175,11 @@ def project_starter(d):
     if changed: update_project(d["id"], lambda p: starter(p, d.get("caption") or "Підпис до шорта"))
     return dict(changed=changed)
 
-@get("/api/revs")
-def revisions(q):
-    """Що змінилось: ревізії проєктів (вікно перечитує свій, якщо його змінив хтось інший), поточний проєкт і рендер."""
+@post("/api/revs")
+def revisions(d):
+    """Вікно щосекунди: віддає свій стан (що відкрито й вибрано — бачить ШІ-агент), отримує, що змінилось:
+    ревізії проєктів (вікно перечитує свій, якщо його змінив хтось інший), поточний проєкт і рендер."""
+    if d.get("page"): WINDOW[d["page"]] = dict(d, seen=time.time())
     return dict(revs=REVS, project=CFG["project"], render=dict(running=JOB["running"], task=JOB["task"]))
 
 @post("/api/project/delete")

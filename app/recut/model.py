@@ -10,7 +10,8 @@ from .media import duration, probe
 from .render import kept
 from .stt import realign
 
-PRESETS = {i["key"]: i["props"] for g in json.loads((HERE / "presets.json").read_text("utf-8")) for i in g["items"]}
+CATALOG = json.loads((HERE / "presets.json").read_text("utf-8"))   # групи заготовок, як у меню «Додати елемент»
+PRESETS = {i["key"]: i["props"] for g in CATALOG for i in g["items"]}
 TYPES = ("video", "cam", "card", "stream", "social", "text", "chat", "image", "progress", "bg", "fx", "music", "subs")
 SUB_COLORS = ["#ffffff", "#ffd84d", "#6fd3ff", "#ff8ad8", "#9dff7a", "#ffa45c"]
 CENTER = "center"                                                  # x чи y «center» — по центру полотна

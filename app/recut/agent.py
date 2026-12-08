@@ -1,14 +1,16 @@
 """Маршрути ШІ-агента (MCP-сервер — recut/mcp.py): огляд проєкту, правки пакетом, кадри, довгі операції у фоні.
 Уся робота — у своїх модулях (model, frames, signals, copies, render); тут — лише подання для агента й маршрути.
 Правки агента пишуться як «claude»: вікно програми підхоплює їх за ревізією проєкту й показує, що зроблено."""
+import time
+from datetime import datetime
 from pathlib import Path
 from . import copies, frames, library, model, signals
 from .analysis import analyze
 from .camera import detect_cam
-from .core import CFG, HttpError, is_url, PICKED, save_cfg, TASK
+from .core import CFG, DATA, HttpError, is_url, PICKED, save_cfg, TASK, WINDOW
 from .media import probe
 from .projects import edit_project, load_project, new_project, projects, update_project
-from .publishing import BUFFER, publish_batch, save_post
+from .publishing import BUFFER, project_of_file, publish_batch, same_path, save_post
 from .render import OWN_KEEP, render_now
 from .routes import get, post, ROUTES
 from .stt import subtitles, transcript
@@ -30,10 +32,21 @@ def overview(pid, brief=False):
                 elements=[el(i, e) for i, e in enumerate(p["elements"])],
                 speakers=[dict(n=i, id=e["id"], name=e.get("name") or f"Спікер {i}") for i, e in enumerate(model.subs_els(p), 1)],
                 cues=dict(count=len(p["cues"]), first=p["cues"][0]["a"] if p["cues"] else None, last=p["cues"][-1]["b"] if p["cues"] else None),
-                renders=[dict(date=r["date"], out=r["out"], files=[dict(path=f["path"], len=round(f.get("len", 0), 1), exists=Path(f["path"]).is_file(),
-                         post={k: v for k, v in f.get("post", {}).items() if k in ("title", "description", "hashtags", "buffer")}) for f in r["files"]])
-                         for r in p["renders"][:5]],
+                shorts=[dict(path=f["path"], a=f["a"], b=f["b"], len=f["len"], exists=f["exists"], title=f["post"].get("title", "")) for f in shorts_of(p)],
                 settings={k: CFG.get(k) for k in ("n_clips", "min_len", "max_len", "stt", "stt_lang", "sub_words", "encoder", "quality")})
+
+def shorts_of(p):
+    """Усі готові шорти проєкту (новіші — першими): файл, відрізок джерела [a, b], пост (назва, опис, хештеги, стан у Buffer)
+    і що в шорті кажуть — репліки субтитрів у [a, b] (для склейки — від першого до останнього кліпу)."""
+    model.sort_cues(p); out = []
+    for r in p["renders"]:
+        for f in r["files"]:
+            a, b = f.get("a"), f.get("b")
+            said = " ".join(q["text"] for q in p["cues"] if a is not None and q["b"] > a and q["a"] < b)
+            out.append(dict(project=p["id"], project_name=p["name"], path=f["path"], rendered=datetime.fromtimestamp(r["date"]).isoformat(" ", "minutes"), folder=r["out"], a=a, b=b,
+                            len=round(f.get("len", 0), 1), exists=Path(f["path"]).is_file(), thumb=f.get("thumb"), post=f.get("post", {}),
+                            **({"said": said[:2000]} if said else {})))
+    return out
 
 def cue_list(pid, a=None, b=None, clip=None, words=False):
     p = load_project(pid); model.sort_cues(p); ss = model.subs_els(p)
@@ -144,7 +157,47 @@ def agent_media(q): return copies.status(load_project(q["id"])["video"])
 def agent_buffer(q): return dict(connected=True, channels=BUFFER.channels(), queue=BUFFER.scheduled()) if BUFFER.key else dict(connected=False)
 
 @post("/api/agent/post")
-def agent_post(d): save_post(d["id"], d["path"], {k: d[k] for k in ("title", "description", "hashtags") if k in d}); return {}
+def agent_post(d):
+    """Назва, опис і хештеги готового шорту; проєкт — за файлом, якщо id не дано."""
+    pid = d.get("id") or project_of_file(d["path"])
+    save_post(pid, d["path"], {k: d[k] for k in ("title", "description", "hashtags") if k in d}, CLAUDE)
+    return next(f for f in shorts_of(load_project(pid)) if same_path(f["path"], d["path"]))
+
+@get("/api/agent/shorts")
+def agent_shorts(q):
+    """Готові шорти проєкту id або всіх проєктів."""
+    return shorts_of(load_project(q["id"])) if q.get("id") else [f for p in projects() for f in shorts_of(p)]
+
+@post("/api/agent/file_frames")
+def agent_file_frames(d): return frames.file_frames(d["path"], d.get("times"), d.get("w", 432), d.get("cols", 3))
+
+@get("/api/agent/window")
+def agent_window(q):
+    """Що зараз у відкритих вікнах програми: екран, проєкт, вибраний кліп (номер як у get_project), репліка, елемент, позиція програвача."""
+    out = []
+    for w in WINDOW.values():
+        if time.time() - w["seen"] > 5: continue
+        v = {k: w.get(k) for k in ("screen", "project", "element", "time", "region", "playing", "mode")}
+        if w.get("project"):
+            try: p = load_project(w["project"])
+            except Exception: p = None
+            if p:
+                model.sort_clips(p); model.sort_cues(p); v["project_name"] = p["name"]
+                at = lambda xs, o: next((i for i, x in enumerate(xs, 1) if o and abs(x["a"] - o["a"]) < 1e-3 and abs(x["b"] - o["b"]) < 1e-3), None)
+                v["clip"] = at(p["clips"], w.get("clip")); v["cue"] = at(p["cues"], w.get("cue"))
+                v["selected_clips"] = [n for n in (at(p["clips"], c) for c in w.get("lasso_clips") or []) if n]
+                v["selected_cues"] = [n for n in (at(p["cues"], c) for c in w.get("lasso_cues") or []) if n]
+        out.append(v)
+    return dict(windows=out) if out else dict(windows=[], note="Вікно програми не відкрите (або програма працює без вікна)")
+
+@get("/api/agent/log")
+def agent_log(q):
+    """Останні рядки журналу програми (помилки сервера й сторінки)."""
+    f = DATA / "log.txt"
+    return dict(lines=f.read_text("utf-8", "replace").splitlines()[-int(q.get("lines", 200)):] if f.is_file() else [])
+
+@get("/api/agent/presets")
+def agent_presets(q): return [dict(i, group=g["group"]) for g in model.CATALOG for i in g["items"]]
 
 @get("/api/agent/routes")
 def agent_routes(q):

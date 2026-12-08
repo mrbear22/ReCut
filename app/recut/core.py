@@ -11,6 +11,7 @@ HERE = Path(__file__).resolve().parent.parent                      # тека п
 PACKAGED = (HERE.parent / "runtime").is_dir()                    # зібрана програма (інсталятор); інакше — запуск із сорсів
 ROOT = HERE.parent if PACKAGED else HERE
 DATA = Path(os.environ["RECUT_DATA"]) if os.environ.get("RECUT_DATA") else ROOT / "data"   # RECUT_DATA — окрема тека даних (тести)
+WINDOW = {}                                                         # що зараз у вікнах програми (page -> стан): бачить ШІ-агент
 THUMBS, TRANS, PROJ, MODELS, MIXES, WAVES = DATA / "thumbs", DATA / "transcripts", DATA / "projects", DATA / "models", DATA / "mixes", DATA / "waves"
 TMP, RENDERS, CUDA, LIBS, FFDIR = DATA / "tmp", ROOT / "renders", ROOT / "data" / "cuda", ROOT / "data" / "libs", ROOT / "ffmpeg"   # завантажені бібліотеки — спільні
 sys.path.insert(0, str(LIBS))                                      # бібліотеки, завантажені, коли вперше знадобились

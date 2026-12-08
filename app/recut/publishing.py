@@ -2,21 +2,34 @@
 import os, time, uuid
 from datetime import datetime
 from . import buffer
-from .core import DATA, report
+from .core import DATA, HttpError, report
 from .projects import load_project, projects, update_project
 
 BUFFER = buffer.Buffer(DATA / "buffer.json")
 MEDIA = buffer.WorkerMedia()
 
+def same_path(a, b):
+    """Той самий файл: короткі імена Windows (MIISHA~1), регістр і напрям косих рисок — не різниця."""
+    try: return os.path.samefile(a, b)
+    except OSError: return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
 def render_files(p, path):
     """Записи готового шорту в історії рендерів проєкту (той самий файл міг рендеритись кілька разів)."""
-    return [f for r in p["renders"] for f in r["files"] if f["path"] == path]
+    return [f for r in p["renders"] for f in r["files"] if same_path(f["path"], path)]
+
+def project_of_file(path):
+    """Проєкт, у якому відрендерено цей файл."""
+    pid = next((p["id"] for p in projects() if render_files(p, path)), None)
+    if not pid: raise HttpError(404, f"Цей файл не рендерився в жодному проєкті: {path}")
+    return pid
 
 
-def save_post(pid, path, post):
+def save_post(pid, path, post, by="app"):
+    """Назва, опис, хештеги шорту; файлу немає в рендерах проєкту — помилка, а не тиха відмова."""
+    if not render_files(load_project(pid), path): raise HttpError(404, f"Шорту {path} немає серед рендерів проєкту")
     def put(p):
         for f in render_files(p, path): f["post"] = {**f.get("post", {}), **post}
-    update_project(pid, put)
+    update_project(pid, put, by, "опис шорту")
 
 def unqueue(pid, path):
     """Повернути шорт до редагування: прибрати його пости з черги Buffer і забути статус (посилання на відео лишається)."""

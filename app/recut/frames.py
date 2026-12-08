@@ -5,7 +5,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 from .art import animated
 from .core import run
-from .media import ffbin
+from .media import ffbin, probe
 from .model import clip_of, net, source, to_src
 from .projects import load_project
 from .render import clip_elements, RenderSession
@@ -76,3 +76,10 @@ def shorts_frames(pid, clip, times, w=432, cols=3):
             s.encode_clip(1, 1, c, [(a, min(a + .15, float(c["b"])))], [x for x in (from_moment(e, t, n) for e in cel) if x], dst, lambda _: None, time.time())
             imgs.append(grab(["-i", str(dst)], w, "Кадр шорту"))
     return answer(sheet(imgs, [f"#{clip} @ {t:.1f}s" for t in ts], cols))
+
+def file_frames(path, times=None, w=432, cols=3):
+    """Кадри будь-якого відеофайлу на диску (готовий шорт, чужий ролик) у моменти times (секунди файлу; типово — 6 рівномірно)."""
+    if not Path(path).is_file(): raise ValueError(f"Файлу немає: {path}")
+    dur = probe(path)[2]; ts = [min(max(0.0, float(t)), max(0.0, dur - .1)) for t in (times or [dur * (k + .5) / 6 for k in range(6)])][:24]
+    imgs = [grab(["-ss", f"{t:.3f}", "-i", str(path)], w, "Кадр файлу") for t in ts]
+    return dict(answer(sheet(imgs, [f"{hms(t)} ({t:.1f}s)" for t in ts], cols)), times=ts, dur=dur)

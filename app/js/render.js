@@ -145,10 +145,20 @@ function renderAll() { renderEls(); renderList(); renderCanvasBar(); fitCanvas()
 
 // ── проєкт змінив хтось інший (Claude через MCP, інше вікно): вікно підтягує правку одразу; Ctrl+Z скасовує її, як власну ──
 let renderShown = '';                                              // рендер, для якого вже є рядок поступу
+const span = x => x ? {a: x.a, b: x.b} : null;
+const winState = () => ({                                          // що відкрито й вибрано у вікні — бачить Claude («цей кліп», «ця репліка»)
+  page, screen: $('.view.on')?.id, project: P?.id || null, mode,
+  clip: span(P?.clips[sel]), cue: span(P?.cues[selCue]), element: selEl,
+  lasso_clips: [...multi].filter(x => P?.clips.includes(x)).map(span), lasso_cues: [...multi].filter(x => P?.cues.includes(x)).map(span),
+  time: P ? +vid.currentTime.toFixed(2) : null, playing: P ? !vid.paused : false, region: P && dur ? region() : null,
+});
 function watchProject() {
-  let focus;
+  let focus, seen = null;                                          // seen — ревізії з минулої відповіді (проєкту там немає — ще не змінювався)
   setInterval(async () => {
-    const r = await api('/api/revs').catch(() => null); if (!r) return;
+    const r = await api('/api/revs', winState()).catch(() => null); if (!r) return;
+    const pubOpen = $('#pub').classList.contains('on'), pid = pub.pid;
+    if (pubOpen && pid && seen && (r.revs[pid]?.rev || 0) > (seen[pid] || 0) && r.revs[pid].by === 'claude' && !$('#pub').contains(document.activeElement)) loadPub(pid);   // Claude написав опис — сторінка публікації бачить його
+    seen = Object.fromEntries(Object.entries(r.revs).map(([k, v]) => [k, v.rev]));
     if (focus !== undefined && r.project !== focus && r.project && r.project !== P?.id) {   // Claude відкрив інший проєкт — показуємо його
       const p = await api('/api/project?id=' + r.project).catch(() => null);
       if (p) { await openProject(p); show('editor'); }
