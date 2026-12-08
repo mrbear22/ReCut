@@ -62,8 +62,33 @@ class HttpError(Exception):
     def __init__(self, code, msg): super().__init__(msg); self.code = code
 
 class Tasks:
-    """Довгі операції: рядок поступу на кожну (ключ задає інтерфейс у запиті), скасування й поточна операція цього потоку."""
-    def __init__(self): self.rows, self.cancelled, self._here = {}, set(), threading.local()
+    """Довгі операції: рядок поступу на кожну (ключ задає інтерфейс у запиті), скасування й поточна операція цього потоку.
+    Операція у фоні (spawn) ще й пам'ятає свій результат: хто її запустив, питає його пізніше (view)."""
+    def __init__(self): self.rows, self.cancelled, self._here, self.jobs = {}, set(), threading.local(), {}
+
+    def spawn(self, kind, fn):
+        """fn() у фоні з власним рядком поступу; повертає ключ операції."""
+        task = f"{kind}-{uuid.uuid4().hex[:8]}"; job = self.jobs[task] = dict(kind=kind, done=False, error="", result=None, started=time.time())
+        def go():
+            self.begin(task)
+            try: job["result"] = fn()
+            except Cancelled: job["error"] = "скасовано"
+            except Exception as e: job["error"] = str(e)[:1000]
+            finally: job["done"] = True; self.finish(task)
+        threading.Thread(target=go, daemon=True).start(); return task
+
+    def view(self, task, wait=0):
+        """Стан операції: чекаємо до wait с; готово — результат або помилка, ні — рядок поступу."""
+        job = self.jobs.get(task)
+        if not job: raise HttpError(404, "Немає такої операції")
+        end = time.time() + min(float(wait or 0), 110)
+        while not job["done"] and time.time() < end: time.sleep(.25)
+        v = dict(job=task, kind=job["kind"], done=job["done"], seconds=round(time.time() - job["started"]))
+        if job["error"]: v["error"] = job["error"]
+        elif job["done"]: v["result"] = job["result"]
+        elif row := self.rows.get(task):
+            v["progress"] = dict(stage=row.get("text"), frac=row["frac"] and round(row["frac"], 3), eta_s=row["eta"] and round(row["eta"]))
+        return v
 
     @property
     def current(self): return getattr(self._here, "task", None)
@@ -111,4 +136,4 @@ is_url = lambda s: str(s).startswith(("http://", "https://"))
 
 _enc = {}
 
-CODE_VERSION = uuid.uuid5(uuid.NAMESPACE_URL, "".join(f.read_text("utf-8") for f in sorted([*HERE.glob("*.*"), *(HERE / "recut").glob("*.py"), *(HERE / "js").glob("*.js")]) if f.suffix in (".py", ".html", ".js", ".css"))).hex[:12]   # будь-який файл програми
+CODE_VERSION = uuid.uuid5(uuid.NAMESPACE_URL, "".join(f.read_text("utf-8") for f in sorted([*HERE.glob("*.*"), *(HERE / "recut").glob("*.py"), *(HERE / "js").glob("*.js")]) if f.suffix in (".py", ".html", ".js", ".css", ".json"))).hex[:12]   # будь-який файл програми

@@ -1,7 +1,7 @@
 // Спільне: стан проєкту, типи елементів, збереження й undo/redo, рядки поступу, поповери, навігація.
 const $ = s => document.querySelector(s), $$ = s => document.querySelectorAll(s);
 const api = (p, b) => fetch(p, b === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(b)})
-  .then(async r => { const j = await r.json(); if (j && j.error) throw new Error(j.error); if (j && j.aborted) throw Object.assign(new Error('Скасовано'), {cancelled: true}); return j; });
+  .then(async r => { const j = await r.json(); if (j && j.error) throw Object.assign(new Error(j.error), {status: r.status}); if (j && j.aborted) throw Object.assign(new Error('Скасовано'), {cancelled: true}); return j; });
 const reportError = text => navigator.sendBeacon('/api/log', JSON.stringify({text: String(text).slice(0, 2000)}));   // помилки сторінки — у журнал програми (data/log.txt)
 addEventListener('error', e => reportError(`${e.message} @ ${(e.filename || '').split('/').pop()}:${e.lineno}`));
 addEventListener('unhandledrejection', e => reportError('promise: ' + (e.reason?.stack || e.reason)));
@@ -51,27 +51,8 @@ const TYPES = {
             ['color', 'color', 'Колір'], ['karaoke', 'toggle', 'Підсвічувати слово, що звучить'], ['hl', 'color', 'Колір підсвітки', null, e => e.karaoke],
             ['upper', 'toggle', 'ВЕЛИКІ ЛІТЕРИ'], ['outline', 'range', 'Обведення', [0, 16, 1, 'px']], ['stroke', 'color', 'Колір обведення', null, e => e.outline > 0], ['anim', 'seg', 'Поява фрази', ANIM.slice(0, 3)]]),
 };
-const CATALOG = [
-  ['Для етерів', [
-    ['Плашка етеру', 'аватар з LIVE, нік, гра', {type: 'stream', s: 1, y: 170, channel: 'Нікнейм', title: 'Назва етеру', category: 'Гра', badge: 'LIVE'}],
-    ['Чат-повідомлення', 'репліка глядача з ніком', {type: 'chat', s: 1, name: 'viewer42', nameColor: '#a970ff', text: 'ахахах це було епічно', y: 1000, anim: 'slide', from: 1}],
-    ['Нікнейм у соцмережі', 'логотип мережі й @нік', {type: 'social', net: 'tiktok', handle: '@nickname', style: 'dark', size: 46, y: 1700, anim: 'none'}]]],
-  ['Текст', [
-    ['Заголовок-хук', 'жирний текст на жовтому', {type: 'text', text: 'ЦЕ ТРЕБА БАЧИТИ', size: 70, color: '#111111', bg: '#ffcc33', bgOn: true, y: 120}],
-    ['Підпис з обведенням', 'текст просто поверх відео', {type: 'text', text: 'Текст', size: 80, color: '#ffffff', stroke: '#000000', bg: '#000000', bgOn: false, y: 900}],
-    ['Субтитри', 'стиль автосубтитрів', {type: 'subs', size: 84, color: '#ffffff', hl: '#ffcc33', karaoke: true, upper: false, outline: 6, stroke: '#000000', anim: 'pop', words: 3, lang: '', w: 900, x: 90, y: 1380}]]],
-  ['Оформлення', [
-    ['Плашка відео', 'прев\'ю, назва, канал', {type: 'card', s: 1, y: 170, title: 'Назва відео', channel: 'Канал'}],
-    ['Зображення / лого', 'PNG з прозорістю', {type: 'image', w: 240, y: 60}],
-    ['Прогрес-бар', 'смуга, що росте за кліп', {type: 'progress', color: '#ffcc33', h: 12, pos: 'bottom', x: 0, y: 1908}],
-    ['Фон', 'розмиття або колір', {type: 'bg', style: 'blur', blur: 5, dim: .12, color: '#111111'}]]],
-  ['Відео', [
-    ['Вебкамера на всю ширину', 'камера згори, гра знизу', {type: 'cam', src: [0.72, 0.62, 0.26, 0.34], w: 1080, x: 0, y: 0, shape: 'rect', bw: 0, border: '#ffffff', stack: true}],
-    ['Ефект', 'призум, тряска, ч/б — на все під ним', {type: 'fx', kind: 'zoom', ease: 'cut', amp: 14, blur: 12}],
-    ['Ще шар відео', 'інший фрагмент кадру', {type: 'video', src: [0.3, 0.3, 0.4, 0.4], w: 700, x: 190, y: 700, shape: 'round', radius: 40, bw: 0, border: '#ffffff'}]]],
-  ['Музика', [
-    ['Музика', 'трек з файлу, з хвилею на таймлайні', {type: 'music', vol: 1, fin: 0, fout: 1}]]]
-];
+const CATALOG = PRESETS.map(g => [g.group, g.items.map(i => [i.label, i.desc, i.props])]);   // заготовки — app/presets.json, спільні з сервером
+const preset = key => PRESETS.flatMap(g => g.items).find(i => i.key === key).props;
 const SINGLE = ['bg'];
 const mk = p => { const o = structuredClone(p); for (const k of ['text', 'channel', 'title', 'category']) if (typeof o[k] === 'string') o[k] = tr(o[k]);   // типовий текст нового елемента — мовою інтерфейсу
   return {id: uid(), on: true, x: null, y: 800, anim: 'none', from: 0, to: 0, ...o}; };
@@ -130,9 +111,9 @@ const subsEls = (list = els()) => list.filter(e => e.type === 'subs');
 const cueOwner = (c, list) => subsEls(list).find(e => e.id === c.sid) || subsEls(list)[0];
 const rowOf = c => Math.max(0, subsEls().indexOf(cueOwner(c)));    // рядок на таймлайні
 const subRows = () => subsEls().length ? subsEls() : [{name: '', color: '#ffffff'}];
-const subName = (e, i) => e.name || tr(`Субтитри ${i + 1}`);
+const subName = (e, i) => e.name ? tr(e.name) : tr(`Субтитри ${i + 1}`);   // «Доріжка N» від сервера — мовою інтерфейсу
 function addSubsEl(list, name, from) {                            // новий спікер: копія стилю, інший колір, рядком вище
-  const n = subsEls(list).length, base = from || subsEls(list).at(-1) || CATALOG[1][1][2][2];
+  const n = subsEls(list).length, base = from || subsEls(list).at(-1) || preset('subs');
   const el = {...mk(base), id: uid(), name: name ?? tr(`Спікер ${n + 1}`), color: SUB_COLORS[n % SUB_COLORS.length], on: true};
   if (from || n) el.y = Math.max(0, (base.y ?? 1380) - (base.size || 84) * 1.6);
   list.push(el); return el;
@@ -170,19 +151,56 @@ function ungroupClip(c, all) {                                    // вийня�
 }
 
 // ── збереження й undo/redo ──
-let undoSt = [], redoSt = [], curSnap = null, saveT;
+// На сервер ідуть лише змінені ключі від ревізії P.rev, по одному запиту за раз. Правки інших (Claude, інше вікно)
+// підтягує takeServer(): ключі без незбережених правок беруться з сервера. Хтось змінив той самий ключ — 409, беремо серверний стан.
+const page = Math.random().toString(36).slice(2);                // це вікно; ним підписані його збереження
+const EDITABLE = ['name', 'video', 'region', 'clips', 'elements', 'cues', 'scan', 'music', 'canvas', 'cover'];
+let undoSt = [], redoSt = [], curSnap = null, saveT = null, synced = {}, saveQ = Promise.resolve(), queued = 0;
 const snapNow = (p = P) => JSON.stringify({clips: p.clips, elements: p.elements, cues: p.cues, region: p.region, music: p.music, canvas: p.canvas});
 const resetHist = () => { undoSt = []; redoSt = []; curSnap = snapNow(); };
 function record() { const s = snapNow(); if (curSnap !== null && s !== curSnap) { undoSt.push(curSnap); if (undoSt.length > 200) undoSt.shift(); redoSt = []; } curSnap = s; }
+const json = v => JSON.stringify(v ?? null);
+const dirty = () => EDITABLE.filter(k => json(P[k]) !== synced[k]);
+const saving = () => saveT !== null || queued > 0;               // збереження відкладене чи в дорозі
+function queue(fn) {                                              // збереження й підтягування — строго по черзі
+  queued++; const r = saveQ.then(fn).finally(() => queued--); saveQ = r.catch(() => {}); return r;
+}
+function adopt(p) { P.rev = p.rev || 0; synced = Object.fromEntries(EDITABLE.map(k => [k, json(p[k])])); }   // стан p — уже на сервері
 function save(now) {
-  clearTimeout(saveT);
-  const go = () => { record(); return api('/api/project/save', {id: P.id, name: P.name, video: P.video, region: P.region, clips: P.clips, elements: P.elements, cues: P.cues, scan: P.scan, music: P.music, canvas: P.canvas, cover: P.cover}); };
+  clearTimeout(saveT); saveT = null;
+  const go = () => { saveT = null; record(); return queue(sendChanges); };
   if (now) return go(); saveT = setTimeout(go, 400);
 }
+async function sendChanges() {
+  if (!P) return; const keys = dirty(); if (!keys.length) return;
+  const id = P.id, base = P.rev || 0, sent = Object.fromEntries(keys.map(k => [k, json(P[k])]));
+  try {
+    const r = await api('/api/project/save', {id, base, by: page, changes: Object.fromEntries(keys.map(k => [k, P[k]]))});
+    if (P?.id !== id) return; Object.assign(synced, sent);
+    if (r.rev === base || (r.rev === base + 1 && r.by === page)) P.rev = r.rev; else await takeServer(id);   // писав ще хтось — підтягуємо
+  } catch (e) {
+    if (e.status !== 409 || P?.id !== id) throw e;
+    await takeServer(id, true); msg('Проєкт змінили паралельно — взято свіжий стан, останню правку не збережено', 1);
+  }
+}
+async function takeServer(id, all) {                                   // свіжий проєкт із сервера → ключі, що змінились у вікні
+  const p = await api('/api/project?id=' + id); if (P?.id !== id) return [];
+  const take = EDITABLE.filter(k => all || json(P[k]) === synced[k]), was = {video: P.video, scan: json(P.scan)};
+  const keys = take.filter(k => json(p[k]) !== json(P[k]));
+  for (const k in p) if (!EDITABLE.includes(k)) P[k] = p[k];    // ревізія, рендери тощо
+  for (const k of take) { P[k] = p[k]; synced[k] = json(p[k]); }
+  if (!keys.length) return keys;
+  P.elements = P.elements.filter(e => TYPES[e.type]); multi.clear(); record();   // Ctrl+Z скасовує й чужу правку
+  sel = Math.min(sel, P.clips.length - 1); selCue = -1; selOwn = null; if (selEl && !elById(selEl)) selEl = null;
+  $('#pname').value = P.name; renderAll();
+  if (P.video !== was.video) loadVideo(); else if (P.scan && json(P.scan) !== was.scan) showScan(P.scan); else drawTL();
+  return keys;
+}
+const pull = () => P ? queue(() => takeServer(P.id)) : Promise.resolve([]);
 function travel(from, to) {
   if (!from.length) return; multi.clear();
   to.push(curSnap); curSnap = from.pop(); Object.assign(P, JSON.parse(curSnap));
-  sel = Math.min(sel, P.clips.length - 1); selCue = -1; selOwn = null; renderAll(); api('/api/project/save', {id: P.id, ...JSON.parse(curSnap)});
+  sel = Math.min(sel, P.clips.length - 1); selCue = -1; selOwn = null; renderAll(); save(true);
 }
 $('#undo').onclick = () => travel(undoSt, redoSt); $('#redo').onclick = () => travel(redoSt, undoSt);
 

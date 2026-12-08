@@ -131,7 +131,7 @@ def whisper(src, t0, t1, lang, tick, na, track=None):
     """Відрізок [t0, t1) -> слова й речення з абсолютним часом: [текст, початок, кінець]; tick(с розпізнано).
     track — одна звукова доріжка (окремий спікер), None — усі зведені."""
     audio = ["-map", f"0:a:{track}"] if track is not None else all_audio(na)
-    r = run([ffbin("ffmpeg"), "-v", "error", *local_input(src, "low", t0, min(t1, probe(src)[2]), lambda f: report("stt", "Завантажую звук з Twitch", f)),
+    r = run([ffbin("ffmpeg"), "-v", "error", *local_input(src, "audio", t0, min(t1, probe(src)[2]), lambda f: report("stt", "Завантажую звук з Twitch", f)),
              "-vn", *audio, "-ac", "1", "-ar", "16000", "-f", "s16le", "-"])
     if r.returncode: raise RuntimeError("Аудіо для розпізнавання: " + r.stderr.decode("utf-8", "replace")[-300:])
     words, sg = [], []

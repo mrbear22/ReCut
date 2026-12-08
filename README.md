@@ -40,6 +40,28 @@
 | ПКМ | меню дій з кліпом, реплікою, елементом, областю чи рамкою |
 | `Shift` / `Ctrl` у кадруванні | тримати пропорції / вимкнути прилипання |
 
+## Claude (MCP)
+
+У програму вбудовано MCP-сервер: Claude сам робить шорти від нуля до публікації — читає транскрипт, аналізує звук і кадри,
+ставить кліпи, вирізає нудне, компонує кадр, додає призуми, ефекти, звуки й підписи, робить і виправляє субтитри,
+перевіряє результат на справжніх кадрах, рендерить і підбирає назви, описи й хештеги. Йому доступні й інші функції програми:
+кеш, налаштування, Twitch, оновлення, а через `app_api` — будь-який маршрут API.
+Кожну правку видно у вікні одразу, і її можна скасувати `Ctrl+Z`. Якщо програма не запущена, MCP запускає її сам.
+Звук запису Twitch при відкритті проєкту одразу качається весь на диск, щоб його можна було аналізувати.
+Копію відео в низькій якості для аналізу кадрів Claude качає лише на прохання (`download_video`).
+
+Claude Code (шлях — тека, куди встановлено ReCut):
+
+    claude mcp add recut -- "C:\Program Files\ReCut\runtime\python.exe" "C:\Program Files\ReCut\app\shorts.py" --mcp
+
+Claude Desktop — `claude_desktop_config.json`:
+
+    {"mcpServers": {"recut": {"command": "C:\\Program Files\\ReCut\\runtime\\python.exe", "args": ["C:\\Program Files\\ReCut\\app\\shorts.py", "--mcp"]}}}
+
+Із сорсів: `python app/shorts.py --mcp`. `RECUT_MCP_HEADLESS=1` — програма, яку запустив MCP, працює без вікна.
+Код: `app/recut/mcp.py` (протокол і таблиця інструментів), `app/recut/agent.py` (маршрути агента), `app/recut/model.py` (операції правки проєкту),
+`app/recut/frames.py` (кадри), `app/recut/signals.py` (профіль звуку й руху), `app/recut/copies.py` (копії записів Twitch).
+
 ## Розробка
 
 Запуск із сорсів (Python 3.12+ і ffmpeg з libass у PATH; дані в `app\data`, рендери в `app\renders`, оновлення вимкнені):
@@ -59,8 +81,9 @@
 змінились `build.sh`, `installer.iss` чи `launcher/` — тихо ставить новий інсталятор.
 
 - `app/shorts.py` — точка входу; код програми — пакет `app/recut/`:
-  `server` і `api` — HTTP і маршрути; `projects`, `media` (ffmpeg), `analysis` (моменти), `stt` (розпізнавання мови), `render`, `art` (елементи-картинки),
-  `twitch` (записи Twitch через yt-dlp, кеш шматків), `net` і `libs` (завантаження), `publishing` і `buffer` (Buffer), `system` (вікно, діалоги), `update`
+  `server`, `routes` і `api` — HTTP і маршрути; `model` — модель проєкту (операції правки, стартовий набір, злиття знайдених моментів і субтитрів); `projects`, `media` (ffmpeg), `analysis` (моменти), `stt` (розпізнавання мови), `render`, `art` (елементи-картинки),
+  `twitch` (записи Twitch через yt-dlp, кеш шматків), `net` і `libs` (завантаження), `publishing` і `buffer` (Buffer), `system` (вікно, діалоги), `update`, `mcp` і `agent` (MCP для Claude), `frames` (кадри для агента), `signals` (профіль звуку й руху), `copies` (копії записів Twitch на диску)
+- `app/presets.json` — заготовки елементів (спільні для інтерфейсу й сервера)
 - `app/ui.html`, `app/styles.css`, `app/js/` — інтерфейс (`core`, `home`, `panels`, `editor`, `selection`, `preview`, `timeline`, `menus`, `render`);
   `app/i18n.js` — англійська; `app/publish.js` — публікація
 - `RECUT_DATA=<тека> python app/shorts.py --no-window` — сервер з окремою текою даних (розробка, тести)

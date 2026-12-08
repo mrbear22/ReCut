@@ -6,29 +6,20 @@ from . import brands, library
 from .analysis import AI, analyze
 from .art import art
 from .camera import detect_cam
+from .copies import prefetch
 from .core import CFG, CODE_VERSION, HttpError, is_url, PAD, PICKED, save_cfg, TASK
 from .fonts import FONTS, _fonts_ready
 from .media import duration, ffmpeg_ready, peaks, preview_mix, preview_video, probe
-from .projects import cover, delete_project, listing, load_project, new_project, project_files, update_project
+from .model import merge_moments, merge_subs, needs_starter, starter
+from .projects import cover, delete_project, EDITABLE, listing, load_project, new_project, project_files, REVS, save_changes, update_project
 from .publishing import BUFFER, publish_batch, save_post, unqueue
 from .render import JOB, render_dir, start as start_render
+from .routes import get, post, Reply
 from .storage import clear_store, storage
 from .stt import realign, subtitles
 from .system import LINKS, WINDOWS, ask_dir, ask_file, finish_update, quit_app, reveal
 from .twitch import TW_PENDING, check_vod, preview_progress, status as twitch_status, tw_login, tw_logout, twitch_videos, vod
 from .update import UPDATE, VERSION, apply_update
-
-ROUTES = {}                                                        # (метод, шлях) -> функція(параметри)
-
-def route(method, path):
-    def add(fn): ROUTES[method, path] = fn; return fn
-    return add
-get = lambda path: route("GET", path)
-post = lambda path: route("POST", path)
-
-class Reply:
-    """Відповідь не-JSON: байти з типом, або файл з диска (з підтримкою Range для відео)."""
-    def __init__(self, body=None, ctype="application/json", file=None): self.body, self.ctype, self.file = body, ctype, file
 
 # ── стан програми ──
 @get("/api/state")
@@ -116,10 +107,18 @@ def audio_peaks(q): return peaks(q["p"], int(q["track"]) if q.get("track") else 
 def find_cam(d): return dict(rect=detect_cam(d["frames"]))
 
 @post("/api/analyze")
-def find_moments(d): return analyze(d["video"], d.get("region"), d.get("suggest", True), d.get("lang", ""))
+def find_moments(d):
+    """Аналіз області проєкту: крива активності, а з suggest — ще й моменти; результат зливається в проєкт (model.merge_moments)."""
+    r = analyze(load_project(d["id"])["video"], d.get("region"), d.get("suggest", True), d.get("lang", ""))
+    update_project(d["id"], lambda p: merge_moments(p, r))
+    return dict(found=len(r["clips"]), region=r["region"], speed=r["speed"])
 
 @post("/api/subs")
-def make_subtitles(d): return subtitles(d["video"], d.get("spans") or [d["region"]], d.get("lang", ""), d.get("words", 3))
+def make_subtitles(d):
+    """Репліки для відрізків spans — у проєкт замість старих там (model.merge_subs)."""
+    r = subtitles(load_project(d["id"])["video"], d["spans"], d.get("lang", ""), d.get("words", 3))
+    update_project(d["id"], lambda p: merge_subs(p, r, d["spans"]))
+    return dict(cues=len(r["cues"]), tracks=r["tracks"], speed=r["speed"])
 
 @post("/api/realign")
 def realign_cue(d): return dict(k=realign(d["video"], float(d["a"]), float(d["b"]), d["text"], d.get("lang", "")))
@@ -158,15 +157,28 @@ def project_cover(q): return Reply(file=cover(q["id"]))
 
 @post("/api/project/new")
 def project_new(d):
-    pr = new_project(**{k: d[k] for k in ("video", "name", "cover") if d.get(k)}); CFG["project"] = pr["id"]; save_cfg(); return pr
+    pr = new_project(**{k: d[k] for k in ("video", "name", "cover") if d.get(k)}); CFG["project"] = pr["id"]; save_cfg(); prefetch(pr["video"]); return pr
 
 @post("/api/project/open")
-def project_open(d): load_project(d["id"]); CFG["project"] = d["id"]; save_cfg(); return {}
+def project_open(d): prefetch(load_project(d["id"])["video"]); CFG["project"] = d["id"]; save_cfg(); return {}   # запис Twitch: звук усього запису — у фоні на диск
 
 @post("/api/project/save")
 def project_save(d):
-    keys = ("name", "video", "region", "clips", "elements", "cues", "scan", "music", "canvas", "cover")
-    return dict(updated=update_project(d["id"], lambda pr: pr.update({k: d[k] for k in keys if k in d}))["updated"])
+    """Змінені ключі проєкту від ревізії base; хтось змінив ці самі ключі пізніше — 409 (вікно перечитає проєкт)."""
+    p = save_changes(d["id"], {k: v for k, v in d["changes"].items() if k in EDITABLE}, d.get("base"), d.get("by", "ui"))
+    return dict(rev=p["rev"], by=REVS.get(p["id"], {}).get("by"))            # by — хто записав останню ревізію: вікно бачить, чи писав ще хтось
+
+@post("/api/project/starter")
+def project_starter(d):
+    """Стартовий набір елементів, якщо проєкт без елементів (або зі старою заготовкою)."""
+    changed = needs_starter(load_project(d["id"]))
+    if changed: update_project(d["id"], lambda p: starter(p, d.get("caption") or "Підпис до шорта"))
+    return dict(changed=changed)
+
+@get("/api/revs")
+def revisions(q):
+    """Що змінилось: ревізії проєктів (вікно перечитує свій, якщо його змінив хтось інший), поточний проєкт і рендер."""
+    return dict(revs=REVS, project=CFG["project"], render=dict(running=JOB["running"], task=JOB["task"]))
 
 @post("/api/project/delete")
 def project_delete(d): delete_project(d["id"]); return {}

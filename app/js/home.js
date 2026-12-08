@@ -143,7 +143,7 @@ async function projectFor(video, name, cover) {                     // проє�
 }
 async function openProject(p) {
   await api('/api/project/open', {id: p.id});
-  P = p; P.elements = P.elements.filter(e => TYPES[e.type]); multi.clear(); migrateMusic();   // типів, яких більше немає (емодзі, позначки, алерти), — геть sel = selCue = -1; selEl = null; curve = []; dur = 0; arts.clear();
+  P = p; adopt(p); P.elements = P.elements.filter(e => TYPES[e.type]); multi.clear(); migrateMusic();   // типів, яких більше немає (емодзі, позначки, алерти), — геть sel = selCue = -1; selEl = null; curve = []; dur = 0; arts.clear();
   const oldLang = subsEls()[0]?.lang;                                // мова й слів на екрані були в елементі «Субтитри» — тепер біля генерації
   if (oldLang && ['uk', 'en'].includes(oldLang) && !cfg.stt_lang) { cfg.stt_lang = oldLang; api('/api/config', {stt_lang: oldLang}).catch(() => {}); }
   $('#pname').value = P.name; resetHist(); renderAll(); loadVideo();

@@ -205,9 +205,22 @@ def hls_index(src, kind, upto=0):
     if kind not in idx or (upto and idx[kind][1] and sum(idx[kind][1][-1][:2]) < upto): idx[kind] = hls_parts(v[kind])
     return idx[kind]
 
+# ── копії запису на диску (recut/copies.py качає їх): звук усього запису — сам, коли проєкт відкрили; відео низької якості — на прохання.
+#    Якість задачі (kind) задовольняє копія тієї самої або кращої якості; рендер (best) копій не бере ніколи ──
+COPIES = DATA / "copies"
+COPY_EXT = {"audio": "m4a", "low": "mp4", "mid": "mp4", "view": "mp4"}
+COVERS = {"audio": ("audio", "low", "mid", "view"), "low": ("low", "mid", "view"), "mid": ("mid", "view"), "view": ("view",)}
+
+def copy_path(src, kind): return COPIES / f"{vod(src)['id']}_{kind}.{COPY_EXT[kind]}"
+
+def local_copy(src, kind):
+    """Готова копія запису Twitch, що годиться для задачі kind, або None."""
+    return next((f for k in COVERS.get(kind, ()) if (f := copy_path(src, k)).is_file()), None)
+
 def local_input(src, kind, a0, a1, say=lambda frac: None):
-    """ffmpeg-вхід для [a0, a1]. Файл — як є. Запис Twitch: потрібні шматки качаються паралельно (8 з'єднань) у спільний кеш,
-    а ffmpeg читає їх з диска — замість того, щоб тягнути по одному з мережі."""
+    """ffmpeg-вхід для [a0, a1]. Файл — як є; запис Twitch — з копії на диску, якщо є, інакше потрібні шматки качаються
+    паралельно (8 з'єднань) у спільний кеш, а ffmpeg читає їх з диска — замість того, щоб тягнути по одному з мережі."""
+    if is_url(src): src = str(local_copy(src, kind) or src)
     if not is_url(src): return ["-ss", f"{a0:.3f}", "-t", f"{a1 - a0:.3f}", "-i", src]
     init, parts = hls_index(src, kind, a1)
     need = [p for p in parts if p[0] + p[1] > a0 and p[0] < a1] or parts[-1:]

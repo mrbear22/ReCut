@@ -6,7 +6,7 @@ import numpy as np
 from .core import _enc, CFG, ENC, FFDIR, HW, is_url, MIXES, PACKAGED, run, SP, TASK, TMP, WAVES
 from .libs import LIB_LOCKS
 from .net import download
-from .twitch import hls_index, hls_path, vod
+from .twitch import hls_index, hls_path, local_copy, vod
 
 def ff(*a): return subprocess.Popen([ffbin("ffmpeg"), "-v", "error", *HW, *a, "-"], stdout=subprocess.PIPE, **SP)
 
@@ -143,7 +143,9 @@ def twitch_peaks(src, rate):
 def peaks(path, track=None, rate=50):
     """Гучність для хвилі на таймлайні: rate значень на секунду від t0, 0–255, base64. track — одна звукова доріжка відео.
     Довге відео рахується один раз: результат лежить на диску."""
-    if is_url(path): return twitch_peaks(path, rate)
+    if is_url(path):                                               # запис Twitch: звук усього запису вже на диску — хвиля з нього, інакше з переглянутих шматків
+        if not (copy := local_copy(path, "audio")): return twitch_peaks(path, rate)
+        path = str(copy)
     key = uuid.uuid5(uuid.NAMESPACE_URL, f"{path}|{os.path.getmtime(path)}|{track}|{rate}").hex[:16]; f = WAVES / f"{key}.json"
     if key not in PEAKS:
         if f.is_file(): PEAKS[key] = json.loads(f.read_text("utf-8"))

@@ -1,7 +1,7 @@
 """Проєкти: кожен — окремий JSON; обкладинка."""
 import json, re, time, uuid
 from pathlib import Path
-from .core import CANVAS, CFG, is_url, LOCK, MIXES, PROJ, run, save_cfg, THUMBS
+from .core import CANVAS, CFG, HttpError, is_url, LOCK, MIXES, PROJ, run, save_cfg, THUMBS
 from .media import ffbin, ffmpeg_ready, probe
 
 # ── проєкти: кожен — окремий файл; новий — з типовими елементами (інші — лише імпортом) ──
@@ -11,11 +11,44 @@ def proj_file(pid):
 
 def load_project(pid): return json.loads(proj_file(pid).read_text("utf-8"))
 
-def write_project(p):
-    p["updated"] = time.time(); proj_file(p["id"]).write_text(json.dumps(p, ensure_ascii=False, indent=1), "utf-8"); return p
+# ── ревізії: кожен запис — нова ревізія; ключ пам'ятає ревізію, в якій змінився востаннє (krev).
+#    Хто зберігає зміни від ревізії base, а ці самі ключі хтось змінив пізніше, — отримує відмову (409), а не затирає чужу правку.
+#    REVS — останні ревізії в пам'яті: вікно програми щосекунди питає їх, щоб підхопити зміни (від Claude, рендеру, іншого вікна). ──
+REVS = {}                                                          # id -> dict(rev, by, note)
+EDITABLE = ("name", "video", "region", "clips", "elements", "cues", "scan", "music", "canvas", "cover")   # що редагує людина чи агент
 
-def update_project(pid, fn):
-    with LOCK: p = load_project(pid); fn(p); return write_project(p)
+def write_project(p, by="app", note="", keys=()):
+    p["updated"] = time.time(); p["rev"] = p.get("rev", 0) + 1
+    for k in keys: p.setdefault("krev", {})[k] = p["rev"]
+    proj_file(p["id"]).write_text(json.dumps(p, ensure_ascii=False, indent=1), "utf-8")
+    REVS[p["id"]] = dict(rev=p["rev"], by=by, note=note[:200]); return p
+
+snap = lambda p: {k: json.dumps(v, sort_keys=True) for k, v in p.items() if k not in ("updated", "rev", "krev")}
+
+def update_project(pid, fn, by="app", note=""):
+    """Змінити проєкт функцією fn під замком; змінені ключі визначаються самі."""
+    with LOCK:
+        p = load_project(pid); was = snap(p); fn(p); now = snap(p)
+        return write_project(p, by, note, [k for k in now.keys() | was.keys() if now.get(k) != was.get(k)])
+
+class Conflict(HttpError):
+    """Ці ключі проєкту змінили після ревізії, від якої йшла правка."""
+    def __init__(self, keys): super().__init__(409, "Проєкт змінився, поки йшла правка: " + ", ".join(keys))
+
+def save_changes(pid, changes, base=None, by="app", note=""):
+    """Записати changes (ключ -> нове значення), якщо з ревізії base ніхто не змінював ці ключі; base None — без перевірки."""
+    with LOCK:
+        p = load_project(pid)
+        stale = [k for k in changes if base is not None and p.get("krev", {}).get(k, 0) > base]
+        if stale: raise Conflict(stale)
+        keys = [k for k in changes if json.dumps(p.get(k), sort_keys=True) != json.dumps(changes[k], sort_keys=True)]
+        p.update(changes); return write_project(p, by, note, keys) if keys else p
+
+def edit_project(pid, fn, by, note=""):
+    """Довга правка без замка: fn змінює копію (може чекати на розпізнавання мови), записуються лише змінені ключі —
+    і лише якщо їх ніхто не змінив за цей час."""
+    p = load_project(pid); was = snap(p); out = fn(p); now = snap(p)
+    save_changes(pid, {k: p[k] for k in EDITABLE if now.get(k) != was.get(k)}, p.get("rev", 0), by, note); return out
 
 def new_project(**kw):
     now = time.time()

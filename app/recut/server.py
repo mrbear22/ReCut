@@ -4,7 +4,8 @@ from datetime import datetime
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
-from .api import ROUTES, Reply
+from . import agent, api                                          # noqa: F401 — маршрути інтерфейсу й ШІ-агента реєструються в routes.ROUTES
+from .routes import ROUTES, Reply
 from .core import Cancelled, CFG, CFG_FILE, DATA, HERE, HttpError, rd, TASK
 from .fonts import scan_fonts
 from .media import prepare_ffmpeg
@@ -24,6 +25,7 @@ def page_file(path):
     if path in PAGE: name, ctype = PAGE[path]; return (HERE / name).read_bytes(), ctype
     if path == "/i18n.js":                                         # мова з налаштувань, словники мов (lang/*.js) і рушій — одним файлом
         return b"\n".join([f"const SAVED_LANG = {json.dumps(CFG.get('lang', ''))}, LANGS = {{}};".encode(), *(f.read_bytes() for f in sorted((HERE / "lang").glob("*.js"))), (HERE / "i18n.js").read_bytes()]), JS
+    if path == "/presets.js": return b"const PRESETS = " + (HERE / "presets.json").read_bytes() + b";", JS   # заготовки елементів — спільні з сервером (recut/model.py)
     if path == "/hls.js": return hls_js(), JS
     if path.startswith("/js/") and re.fullmatch(r"[\w-]+\.js", name := path[4:]) and (HERE / "js" / name).is_file(): return (HERE / "js" / name).read_bytes(), JS
     if path.startswith("/fonts/") and re.fullmatch(r"[\w.-]+\.(woff2|css)", name := path[7:]) and (HERE / "fonts" / name).is_file():

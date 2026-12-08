@@ -96,7 +96,7 @@ async function loadVideo() {
   if (pr.hls) { playHls(pr.play); if (pr.title) videoChip(pr.title); } else showPlayable(P.video, pr.play);
   audioTracks = pr.tracks || 1;
   if (pr.tracks > 1) waitMix(P.video, pr.mix);
-  if (!P.elements.length || (oldStarter(P.elements) && !P.clips.length)) await defaultElements();   // стара заготовка з плашкою відео — на нову
+  if ((await api('/api/project/starter', {id: P.id, caption: tr('Підпис до шорта')})).changed) await pull();   // новий проєкт — стартовий набір елементів (сервер, model.starter)
   if (P.scan) showScan(P.scan);                                    // крива з минулого аналізу; новий — лише кнопкою
   busyButtons();
 }
@@ -108,14 +108,10 @@ vid.onerror = () => P && P.video && msg('Цей формат не відтвор
 // аналіз і субтитри прив'язані до свого проєкту: можна запустити в кількох проєктах і перемикатись між ними
 const running = {analyze: new Set(), subs: new Set()};               // id проєктів, де операція зараз іде
 function busyButtons() { if (P) { $('#reanalyze').disabled = running.analyze.has(P.id); $('#mkSubs').disabled = running.subs.has(P.id); } }
-async function forProject(proj, kind, work, apply) {
+async function forProject(proj, kind, work) {                     // результат сервер сам кладе в проєкт; відкритий — підтягуємо
   running[kind].add(proj.id); busyButtons();
-  try {
-    const r = await work();
-    const open = P && P.id === proj.id, target = open ? P : proj;      // проєкт могли закрити й відкрити знову — пишемо в актуальний
-    const keys = apply(target, r, open);
-    if (open) save(); else api('/api/project/save', {id: target.id, ...Object.fromEntries(keys.map(k => [k, target[k]]))});
-  } finally { running[kind].delete(proj.id); busyButtons(); refreshWave(); }   // Twitch: аналіз і субтитри скачали шматки — хвиля там уже є
+  try { await save(true); const r = await work(); if (P?.id === proj.id) await pull(); return r; }
+  finally { running[kind].delete(proj.id); busyButtons(); refreshWave(); }   // Twitch: аналіз і субтитри скачали шматки — хвиля там уже є
 }
 const tag = (label, proj) => P && P.id !== proj.id || Object.keys(running).some(k => [...running[k]].some(id => id !== proj.id)) ? `${label} · ${projName(proj)}` : label;
 function momentsNote(found, [ra, rb]) {                          // чому знайшлося менше, ніж просили: область не вміщує стільки кліпів
@@ -127,40 +123,24 @@ function momentsNote(found, [ra, rb]) {                          // чому з�
 }
 async function analyze(suggest) {
   if (!P || !P.video) return msg('Спершу обери відео', 1);
-  const proj = P, body = {video: P.video, region: region(), suggest, lang: cfg.stt_lang || ''}; msg('');
+  const proj = P, body = {id: P.id, region: region(), suggest, lang: cfg.stt_lang || ''}; msg('');
   const ai = cfg.stt && suggest && (await api('/api/ai').catch(() => ({}))).model;   // є локальний ШІ — буде ще етап пошуку моментів за змістом
   try {
-    await forProject(proj, 'analyze', () => busy($('#reanalyze'), tag('Аналіз', proj), plans.analyze(suggest, ai), task => api('/api/analyze', {...body, task}), null, true), (pr, r, open) => {
-      pr.region = r.region; pr.scan = {region: r.region, step: r.step, curve: r.curve}; cfg.speed = r.speed;
-      if (suggest && r.clips.length) {
-        const [ra, rb] = r.region;                                   // нові моменти замінюють лише ті, що в області; нічого не знайшли — старі лишаються
-        pr.clips = [...pr.clips.filter(c => c.b <= ra || c.a >= rb), ...r.clips.map(c => ({...c, on: true}))].sort((x, y) => x.a - y.a);
-      }
-      const [note, bad] = suggest ? momentsNote(r.clips.length, r.region) : ['', false];
-      if (open) { showScan(pr.scan); sel = -1; renderList(); msg(note, bad); } else if (note) msg(`${projName(pr)}: ${note}`, bad);
-      return ['region', 'scan', 'clips'];
-    });
+    const r = await forProject(proj, 'analyze', () => busy($('#reanalyze'), tag('Аналіз', proj), plans.analyze(suggest, ai), task => api('/api/analyze', {...body, task}), null, true));
+    cfg.speed = r.speed;
+    const [note, bad] = suggest ? momentsNote(r.found, r.region) : ['', false];
+    if (P?.id === proj.id) { sel = -1; renderList(); msg(note, bad); } else if (note) msg(`${projName(proj)}: ${note}`, bad);
   } catch (e) { e.cancelled ? msg('Аналіз скасовано') : msg(`Помилка аналізу (${projName(proj)}): ` + e.message, 1); }
 }
 $('#reanalyze').onclick = () => analyze(true);
 async function makeSubs() {
   if (!P || !P.video) return msg('Спершу обери відео', 1);
-  ensureSubs(); save();
-  const proj = P, spans = [region()];                                  // лише виділена область — те, що користувач обрав
-  const inSpans = c => spans.some(([a, b]) => c.a < b && c.b > a), body = {video: P.video, region: region(), spans, words: cfg.sub_words || 3, lang: cfg.stt_lang || ''};
+  const proj = P, body = {id: P.id, spans: [region()], words: cfg.sub_words || 3, lang: cfg.stt_lang || ''};   // лише виділена область — те, що користувач обрав
   try {
-    await forProject(proj, 'subs', () => busy($('#mkSubs'), tag('Субтитри', proj), plans.subs(), task => api('/api/subs', {...body, task}), null, true), (pr, r, open) => {
-      cfg.speed = r.speed;
-      if (r.tracks > 1) {                                             // доріжка = спікер = свій елемент «Субтитри»; бракує — додаємо
-        const first = subsEls(pr.elements)[0]; if (first && !first.name) first.name = tr('Доріжка 1');
-        while (subsEls(pr.elements).length < r.tracks) addSubsEl(pr.elements, tr(`Доріжка ${subsEls(pr.elements).length + 1}`));
-      }
-      const own = subsEls(pr.elements); r.cues.forEach(c => { if (own[c.sp]) c.sid = own[c.sp].id; delete c.sp; });
-      pr.cues = [...pr.cues.filter(c => !inSpans(c)), ...r.cues].sort((x, y) => x.a - y.a);
-      const note = r.cues.length ? `${r.cues.length} реплік` : 'мови не чути ні в області, ні в кліпах';
-      if (open) { renderEls(); selCue = -1; msg(`Субтитри: ${note}`, !r.cues.length); } else msg(`${projName(pr)}: субтитри — ${note}`, !r.cues.length);
-      return ['cues', 'elements'];
-    });
+    const r = await forProject(proj, 'subs', () => busy($('#mkSubs'), tag('Субтитри', proj), plans.subs(), task => api('/api/subs', {...body, task}), null, true));
+    cfg.speed = r.speed;
+    const note = r.cues ? `${r.cues} реплік` : 'мови не чути ні в області, ні в кліпах';
+    if (P?.id === proj.id) { selCue = -1; renderEls(); msg(`Субтитри: ${note}`, !r.cues); } else msg(`${projName(proj)}: субтитри — ${note}`, !r.cues);
   } catch (e) { e.cancelled ? msg('Субтитри скасовано') : msg(`Субтитри (${projName(proj)}): ` + e.message, 1); }
 }
 $('#mkSubs').onclick = makeSubs;

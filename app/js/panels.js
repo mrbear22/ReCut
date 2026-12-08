@@ -263,15 +263,3 @@ function ensureArt(el) {
   })).catch(e => msg('Елемент: ' + e.message, 1));
   arts.set(aid(el), {...(a || {}), pending: key, ready}); return ready;
 }
-async function defaultElements() {                                // стартовий набір нового проєкту
-  const cap = mk({type: 'text', text: 'Підпис до шорта', size: 64, color: '#111111', bg: '#ffffff', bgOn: true, y: 230});
-  const socials = ['tiktok', 'youtube', 'instagram'].map(net => mk({type: 'social', net, handle: net === 'youtube' ? '@channel' : '@nickname', style: 'dark', size: 40, y: 1690}));
-  P.elements = [mk({type: 'video', src: centerSrc(0.8), x: 0, y: 285, w: 1080}), cap, ...socials];
-  await Promise.all([cap, ...socials].map(ensureArt));
-  cap.x = Math.round((1080 - rectOf(cap).w) / 2);
-  const ws = socials.map(e => rectOf(e).w), gap = 18; let x = Math.round((1080 - ws.reduce((a, b) => a + b, 0) - gap * (ws.length - 1)) / 2);
-  socials.forEach((e, i) => { e.x = x; x += ws[i] + gap; });
-  if (CW() !== BASE[0] || CH() !== BASE[1]) for (const e of P.elements) remap(e, BASE, [CW(), CH()]);   // заготовка 9:16 — на полотно проєкту
-  renderEls(); save();
-}
-const oldStarter = els => els.length === 2 && els[0].type === 'video' && els[1].type === 'card' && els[1].title === 'Назва відео' && els[1].channel === 'Канал';

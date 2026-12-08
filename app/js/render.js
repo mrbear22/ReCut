@@ -8,12 +8,13 @@ $('#render').onclick = async () => {
     await save(true);
     const {path} = await api('/api/pick_dir', {id: P.id}); if (!path) return;   // закрили діалог — рендеру немає (і випадковий клік нічого не запускає)
     msg(''); $('#open').style.display = 'none';
-    await rendering(plans.render(list.filter(c => c.on)), task => api('/api/render', {id: P.id, clips: list, elements: P.elements, cues: P.cues, music: P.music, out: path, task}));
+    await rendering(plans.render(list.filter(c => c.on)), task => api('/api/render', {id: P.id, clips: list, elements: P.elements, cues: P.cues, music: P.music, out: path, task}), uid());
   } catch (e) { msg(e.message, 1); }
 };
 let outDir = '';
 $('#open').onclick = () => api('/api/reveal', {path: outDir});
 async function rendering(plan, start, key) {                      // рядок «Рендер» згори, поки сервер рендерить; потім — підсумок
+  renderShown = key;
   const j = await busy($('#render'), 'Рендер', plan, async task => {
     await start(task);
     for (;;) { await new Promise(r => setTimeout(r, 700)); const s = await api('/api/status').catch(() => null); if (s && !s.running) return s; }
@@ -95,7 +96,7 @@ addEventListener('keydown', e => {
 function renderAll() { renderEls(); renderList(); renderCanvasBar(); fitCanvas(); videoChip(); $('#cueEdit').classList.remove('on'); }
 
 (async () => {
-  const page = Math.random().toString(36).slice(2), ping = () => api('/api/ping', {page}).catch(() => {});   // програма живе, поки відкрите хоч одне вікно
+  const ping = () => api('/api/ping', {page}).catch(() => {});   // програма живе, поки відкрите хоч одне вікно
   ping(); setInterval(ping, 20000);
   const checkUpdate = async () => {                                // нова версія на GitHub — кнопка в шапці
     const u = await api('/api/update').catch(() => ({}));
@@ -125,7 +126,7 @@ function renderAll() { renderEls(); renderList(); renderCanvasBar(); fitCanvas()
     } catch (e) { msg('Оновлення: ' + e.message, 1); }
   };
   addEventListener('pagehide', () => window.reloading || navigator.sendBeacon('/api/bye', JSON.stringify({page})));   // закрили вікно — програма зупиняється одразу
-  addEventListener('keydown', e => { if (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && e.code === 'KeyR')) e.preventDefault(); }, true);   // перезавантаження сторінки = закриття вікна, тож його вимкнено
+  addEventListener('keydown', e => { if (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && ['KeyR', 'KeyM'].includes(e.code))) e.preventDefault(); }, true);   // перезавантаження сторінки = закриття вікна; Ctrl+M в Edge глушить вікно (а M — музика в кліп), тож обидва вимкнено
   Promise.all([api('/api/twitch'), api('/api/brands')]).then(([st, br]) => { pub.brands ||= br; twHead(st); }).catch(() => {});
   show('home');                                                    // екран — одразу: головна не чекає ні сервера, ні останнього проєкту
   const within = (p, ms, what) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(`${what}: немає відповіді за ${ms / 1000} с`)), ms))]);   // завислий запит не тримає запуск
@@ -139,4 +140,23 @@ function renderAll() { renderEls(); renderList(); renderCanvasBar(); fitCanvas()
   } catch (e) { reportError('startup: ' + (e.stack || e)); }
   finally { if ($('#home').classList.contains('on')) loadHome(); fitTL(); }   // налаштування й відкритий проєкт прийшли — головна з ними
   if (s?.job.running) rendering([['render', 60]], async () => {}, s.job.task).catch(() => {});   // вікно відкрили під час рендеру
+  watchProject();
 })();
+
+// ── проєкт змінив хтось інший (Claude через MCP, інше вікно): вікно підтягує правку одразу; Ctrl+Z скасовує її, як власну ──
+let renderShown = '';                                              // рендер, для якого вже є рядок поступу
+function watchProject() {
+  let focus;
+  setInterval(async () => {
+    const r = await api('/api/revs').catch(() => null); if (!r) return;
+    if (focus !== undefined && r.project !== focus && r.project && r.project !== P?.id) {   // Claude відкрив інший проєкт — показуємо його
+      const p = await api('/api/project?id=' + r.project).catch(() => null);
+      if (p) { await openProject(p); show('editor'); }
+    } else if (P && (r.revs[P.id]?.rev || 0) > (P.rev || 0) && !saving()) {
+      const by = r.revs[P.id].by, keys = await pull();
+      if (keys.length && by === 'claude') msg('Claude: ' + (r.revs[P.id].note || 'правка'));
+    }
+    focus = r.project;
+    if (r.render.running && r.render.task !== renderShown) rendering([['render', 60]], async () => {}, r.render.task).catch(() => {});   // рендер, який запустив Claude
+  }, 1000);
+}

@@ -452,13 +452,28 @@ def render(pid, clips, elements, cues, out_dir, task):
     except Exception as e: JOB["err"] = str(e)
     finally: JOB["running"] = False; TASK.finish(task)
 
-def start(pid, clips, elements, cues, music, out, task):
-    """Почати рендер у фоні; поступ — у рядку завдання task, підсумок — у JOB."""
+def claim(pid, clips, out, task):
+    """Зайняти рендер (один за раз) під рядок поступу task."""
     if JOB["running"]: raise HttpError(409, "Рендер уже йде")
     if not out: raise HttpError(400, "Не обрано теку для шортів")
+    JOB.update(running=True, n=len(videos(clips)), err="", out="", cancelled=False, id=uuid.uuid4().hex[:10], project=pid, task=task or uuid.uuid4().hex)
+
+def start(pid, clips, elements, cues, music, out, task):
+    """Рендер з інтерфейсу: монтаж зберігаємо, рендер іде у фоні; поступ — у рядку task, підсумок — у JOB."""
+    claim(pid, clips, out, task)
     update_project(pid, lambda pr: pr.update(clips=clips, elements=elements, cues=cues, music=music))
-    JOB.update(running=True, n=len(videos(clips)), err="", out="", cancelled=False,
-               id=uuid.uuid4().hex[:10], project=pid, task=task or uuid.uuid4().hex)
     threading.Thread(target=render, args=(pid, clips, elements, cues, out, JOB["task"]), daemon=True).start()
     TASK.begin(None)                                               # рядок поступу тепер веде потік рендеру: запит, закінчуючись, його не прибирає
     return JOB
+
+def render_now(pid, nums=None, out=None):
+    """Рендер збереженого монтажу тут же (у фоновій операції): усі увімкнені кліпи або лише nums (номери з 1 за часом) —
+    без зміни самого проєкту. Повертає готові файли."""
+    pr = load_project(pid); cs = sorted(({**c, "cut": c.get("cut", [])} for c in pr["clips"]), key=lambda c: float(c["a"]))
+    if nums: cs = [{**c, "on": i in set(map(int, nums))} for i, c in enumerate(cs, 1)]
+    if not any(c.get("on", True) for c in cs): raise RuntimeError("Немає увімкнених кліпів")
+    out = out or str(RENDERS / out_name(pr)); claim(pid, cs, out, TASK.current); render(pid, cs, pr["elements"], pr["cues"], out, JOB["task"])
+    if JOB["cancelled"]: raise Cancelled()
+    if JOB["err"]: raise RuntimeError(JOB["err"])
+    rec = next(r for r in load_project(pid)["renders"] if r["id"] == JOB["id"])
+    return dict(out=rec["out"], files=[dict(path=f["path"], len=round(f["len"], 1)) for f in rec["files"]])

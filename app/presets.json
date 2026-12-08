@@ -1,0 +1,21 @@
+[
+ {"group": "Для етерів", "items": [
+  {"key": "stream", "label": "Плашка етеру", "desc": "аватар з LIVE, нік, гра", "props": {"type": "stream", "s": 1, "y": 170, "channel": "Нікнейм", "title": "Назва етеру", "category": "Гра", "badge": "LIVE"}},
+  {"key": "chat", "label": "Чат-повідомлення", "desc": "репліка глядача з ніком", "props": {"type": "chat", "s": 1, "name": "viewer42", "nameColor": "#a970ff", "text": "ахахах це було епічно", "y": 1000, "anim": "slide", "from": 1}},
+  {"key": "social", "label": "Нікнейм у соцмережі", "desc": "логотип мережі й @нік", "props": {"type": "social", "net": "tiktok", "handle": "@nickname", "style": "dark", "size": 46, "y": 1700, "anim": "none"}}]},
+ {"group": "Текст", "items": [
+  {"key": "hook", "label": "Заголовок-хук", "desc": "жирний текст на жовтому", "props": {"type": "text", "text": "ЦЕ ТРЕБА БАЧИТИ", "size": 70, "color": "#111111", "bg": "#ffcc33", "bgOn": true, "y": 120}},
+  {"key": "caption", "label": "Підпис з обведенням", "desc": "текст просто поверх відео", "props": {"type": "text", "text": "Текст", "size": 80, "color": "#ffffff", "stroke": "#000000", "bg": "#000000", "bgOn": false, "y": 900}},
+  {"key": "subs", "label": "Субтитри", "desc": "стиль автосубтитрів", "props": {"type": "subs", "size": 84, "color": "#ffffff", "hl": "#ffcc33", "karaoke": true, "upper": false, "outline": 6, "stroke": "#000000", "anim": "pop", "words": 3, "lang": "", "w": 900, "x": 90, "y": 1380}}]},
+ {"group": "Оформлення", "items": [
+  {"key": "card", "label": "Плашка відео", "desc": "прев'ю, назва, канал", "props": {"type": "card", "s": 1, "y": 170, "title": "Назва відео", "channel": "Канал"}},
+  {"key": "image", "label": "Зображення / лого", "desc": "PNG з прозорістю", "props": {"type": "image", "w": 240, "y": 60}},
+  {"key": "progress", "label": "Прогрес-бар", "desc": "смуга, що росте за кліп", "props": {"type": "progress", "color": "#ffcc33", "h": 12, "pos": "bottom", "x": 0, "y": 1908}},
+  {"key": "bg", "label": "Фон", "desc": "розмиття або колір", "props": {"type": "bg", "style": "blur", "blur": 5, "dim": 0.12, "color": "#111111"}}]},
+ {"group": "Відео", "items": [
+  {"key": "cam", "label": "Вебкамера на всю ширину", "desc": "камера згори, гра знизу", "props": {"type": "cam", "src": [0.72, 0.62, 0.26, 0.34], "w": 1080, "x": 0, "y": 0, "shape": "rect", "bw": 0, "border": "#ffffff", "stack": true}},
+  {"key": "fx", "label": "Ефект", "desc": "призум, тряска, ч/б — на все під ним", "props": {"type": "fx", "kind": "zoom", "ease": "cut", "amp": 14, "blur": 12}},
+  {"key": "video", "label": "Ще шар відео", "desc": "інший фрагмент кадру", "props": {"type": "video", "src": [0.3, 0.3, 0.4, 0.4], "w": 700, "x": 190, "y": 700, "shape": "round", "radius": 40, "bw": 0, "border": "#ffffff"}}]},
+ {"group": "Музика", "items": [
+  {"key": "music", "label": "Музика", "desc": "трек з файлу, з хвилею на таймлайні", "props": {"type": "music", "vol": 1, "fin": 0, "fout": 1}}]}
+]
