@@ -17,8 +17,27 @@
 
 Перед рендером програма питає, куди зберегти шорти (спершу пропонує `renders\<проєкт>\` у теці програми). Проєкти, моделі й налаштування — у `data\`.
 
-Важке завантажується лише коли вперше знадобиться: модель розпізнавання мови (1.6 ГБ), бібліотеки CUDA для NVIDIA (1.3 ГБ),
-локальний ШІ для пошуку моментів за змістом мови (~5 ГБ, встановлюється в «Місце на диску» на головній). Усе працює локально й безкоштовно.
+Важке завантажується лише коли вперше знадобиться: модель розпізнавання мови (1.6 ГБ), бібліотеки CUDA для NVIDIA (1.3 ГБ)
+чи whisper.cpp для AMD та Intel (див. нижче), локальний ШІ для пошуку моментів за змістом мови (~5 ГБ, встановлюється в «Місце на диску» на головній). Усе працює локально й безкоштовно.
+
+## Розпізнавання мови на відеокартах AMD та Intel
+
+На NVIDIA субтитри розпізнаються через CUDA, на AMD Radeon та Intel Arc / Iris Xe — через whisper.cpp з Vulkan.
+Без відеокарти розпізнавання йде на процесорі, тобто в кілька разів повільніше. Наприклад, на RX 6900 XT 4 хвилини етеру
+розпізнаються за 18 с замість 2 хв на процесорі, а 4-годинний етер — приблизно за 20 хв замість 2 годин.
+
+Що треба зробити:
+
+1. Онови драйвер відеокарти: AMD Software: Adrenalin Edition чи драйвер Intel Arc. Vulkan входить у драйвер, окремо нічого ставити не треба.
+2. Увімкни розпізнавання мови. Коли воно вперше знадобиться, програма сама завантажить whisper.cpp (~15 МБ) і модель (1.6 ГБ, для «Точної» — 3.1 ГБ)
+   у `data\whispercpp` і `data\models\whispercpp`.
+3. Перевір, що розпізнавання справді йде на відеокарті: у `data\stt.log` має бути рядок `stt: whisper.cpp на AMD Radeon …`.
+   Якщо його немає, а є `whisper.cpp не завантажено` чи `vulkan недоступно`, програма розпізнає на процесорі.
+   Найчастіше допомагає оновити драйвер. Після двох збоїв відеокарти програма до перезапуску розпізнає лише на процесорі.
+
+Без інтернету все можна покласти вручну. Розпакуй `whisper-vulkan-win-x64.zip` з релізу ReCut (`whisper-cli.exe`, `COMMIT`, `LICENSE`)
+у `data\whispercpp\`, а [`ggml-large-v3-turbo.bin`](https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin)
+і [`ggml-silero-v5.1.2.bin`](https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin) — у `data\models\whispercpp\`.
 
 ## Клавіші на таймлайні
 
@@ -77,11 +96,17 @@ Claude Desktop — `claude_desktop_config.json`:
 
     gh release create v1.2.3 dist/ReCut-Setup.exe
 
+whisper.cpp з Vulkan (`app/recut/wcpp.py`): офіційні збірки whisper.cpp для Windows бувають лише під CPU та CUDA, тому програма бере свою збірку
+з релізу ReCut. Її збирає `./build-whisper-vulkan.sh` (потрібен MSYS2, пакети перелічено в скрипті) з коміту `WCPP_COMMIT`. Після зміни коміту:
+
+    MSYS2=/c/msys64 ./build-whisper-vulkan.sh
+    gh release create whisper-vulkan-<перші 8 символів WCPP_COMMIT> dist/whisper-vulkan-win-x64.zip
+
 Програма порівнює свій тег з новим релізом через GitHub. Змінились лише файли в `app/` — завантажує тільки їх;
 змінились `build.sh`, `installer.iss` чи `launcher/` — тихо ставить новий інсталятор.
 
 - `app/shorts.py` — точка входу; код програми — пакет `app/recut/`:
-  `server`, `routes` і `api` — HTTP і маршрути; `model` — модель проєкту (операції правки, стартовий набір, злиття знайдених моментів і субтитрів); `projects`, `media` (ffmpeg), `analysis` (моменти), `stt` (розпізнавання мови), `render`, `art` (елементи-картинки),
+  `server`, `routes` і `api` — HTTP і маршрути; `model` — модель проєкту (операції правки, стартовий набір, злиття знайдених моментів і субтитрів); `projects`, `media` (ffmpeg), `analysis` (моменти), `stt` (розпізнавання мови), `wcpp` (whisper.cpp з Vulkan для AMD та Intel), `render`, `art` (елементи-картинки),
   `twitch` (записи Twitch через yt-dlp, кеш шматків), `net` і `libs` (завантаження), `publishing` і `buffer` (Buffer), `system` (вікно, діалоги), `update`, `mcp` і `agent` (MCP для Claude), `frames` (кадри для агента), `signals` (профіль звуку й руху), `copies` (копії записів Twitch на диску)
 - `app/presets.json` — заготовки елементів (спільні для інтерфейсу й сервера)
 - `app/ui.html`, `app/styles.css`, `app/js/` — інтерфейс (`core`, `home`, `panels`, `editor`, `selection`, `preview`, `timeline`, `menus`, `render`);
