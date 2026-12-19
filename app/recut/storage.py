@@ -3,11 +3,12 @@ from .analysis import AI, _FEAT
 from .core import DATA, MIXES, MODELS, TRANS, WAVES
 from .media import FAILED, PEAKS
 from .stt import STT
+from .wcpp import BIN as WCPP_BIN
 
 # місце на диску: що можна прибрати без шкоди — завантажиться чи порахується знову, коли знадобиться
 STORE = [("view", "Кеш перегляду", lambda: [DATA / "hls", MIXES, WAVES]), ("speech", "Розпізнана мова", lambda: [TRANS]),
          ("media", "Звук і копії записів Twitch", lambda: [DATA / "copies"]),
-         ("models", "Моделі розпізнавання мови", lambda: [MODELS, DATA / "hf"]), ("ai", "Локальний ШІ для пошуку моментів", lambda: [DATA / "ollama"])]
+         ("models", "Моделі розпізнавання мови", lambda: [MODELS, DATA / "hf", WCPP_BIN]), ("ai", "Локальний ШІ для пошуку моментів", lambda: [DATA / "ollama"])]
 
 def dir_size(d): return sum(f.stat().st_size for f in d.rglob("*") if f.is_file()) if d.is_dir() else 0
 

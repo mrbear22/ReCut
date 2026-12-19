@@ -1,4 +1,4 @@
-"""Розпізнавання мови: окремий процес faster-whisper, кеш точних відрізків, репліки."""
+"""Розпізнавання мови: окремий процес (faster-whisper; на AMD та Intel — whisper.cpp з Vulkan), кеш точних відрізків, репліки."""
 import base64, json, os, re, subprocess, sys, time, uuid
 from datetime import datetime
 from pathlib import Path
@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor, wait as wait_any
 from difflib import SequenceMatcher
 from .core import Cancelled, CFG, CHUNK, DATA, HERE, learn, MODELS, report, run, SP, STT_LOCK, STT_MODELS, sttm, TMP, TRANS, waiting
 from .libs import fetch_cuda, has_cuda_libs, libs_missing, need_libs, STT_LIBS
+from . import wcpp
 from .media import all_audio, ffbin, peaks, probe, stamp
 from .twitch import local_input
 
@@ -48,6 +49,7 @@ class SttWorker:
         finally: job.unlink(missing_ok=True)
 
 STT = SttWorker()
+GPU = ("cuda", "vulkan")                                           # cuda — faster-whisper на NVIDIA; vulkan — whisper.cpp на AMD та Intel
 
 def model_dirs(model): return [d for d in MODELS.glob(f"models--*faster-whisper-{model}") if d.is_dir()]
 
@@ -76,25 +78,42 @@ def prepare_stt(model, want_cuda):
         for f in futs: f.result()
     finally: ex.shutdown(wait=False)
 
-def start_worker(model):
-    """Процес розпізнавання: відеокарта — дві спроби (скидання драйвера буває разовим), далі процесор; двічі впала — до перезапуску лише процесор."""
-    import ctranslate2                                             # з бібліотек, що качаються, коли вперше знадобились
-    gpu = ctranslate2.get_cuda_device_count() > 0 and STT.gpu_failures < 2 and has_cuda_libs()
-    for dev in ["cuda"] * max(0, 2 - STT.gpu_failures) * gpu + ["cpu"]:
+def gpu_backend():
+    """Чим розпізнавати на відеокарті: NVIDIA — CUDA (faster-whisper), AMD чи Intel — Vulkan (whisper.cpp); двічі впала — до перезапуску лише процесор."""
+    if STT.gpu_failures >= 2: return None
+    if os.name != "nt" or (wcpp.SYSDIR / "nvcuda.dll").is_file(): return "cuda"   # драйвер NVIDIA — видно й без бібліотек; не Windows — як скаже CTranslate2
+    return "vulkan" if wcpp.vulkan_gpu() else None
+
+def need_fw(model, want_cuda):
+    """faster-whisper: бібліотеки, модель і (для NVIDIA) CUDA — те, чого ще немає."""
+    want_cuda = want_cuda and not has_cuda_libs()
+    if libs_missing(STT_LIBS) or want_cuda or not any(f for d in model_dirs(model) for f in d.rglob("model.bin")): prepare_stt(model, want_cuda)
+
+def start_worker(model, gpu):
+    """Процес розпізнавання: відеокарта — дві спроби (скидання драйвера буває разовим), далі процесор."""
+    if gpu == "cuda":
+        import ctranslate2                                         # з бібліотек, що качаються, коли вперше знадобились
+        if not (ctranslate2.get_cuda_device_count() > 0 and has_cuda_libs()): gpu = None
+    for dev in [gpu] * max(0, 2 - STT.gpu_failures) * bool(gpu) + ["cpu"]:
+        if dev == "cpu" and gpu == "vulkan": need_fw(model, False)  # whisper.cpp не запустився — процесор, тож бібліотеки faster-whisper таки потрібні
         try: STT.start(dev, model); return STT
         except (RuntimeError, ChildProcessError) as e:
-            print(datetime.now(), "stt:", dev, "недоступно:", ascii(e)); STT.gpu_failures += dev == "cuda"
+            print(datetime.now(), "stt:", dev, "недоступно:", ascii(e)); STT.gpu_failures += dev in GPU
     raise RuntimeError("Розпізнавання мови не запускається")
 
 def stt_model():
-    """Бібліотеки, CUDA й модель — один раз; далі процес розпізнавання, що вже завантажив модель."""
+    """Бібліотеки (чи whisper.cpp), модель — один раз; далі процес розпізнавання, що вже завантажив модель."""
     model = sttm()
     if STT.alive() and STT.model == model: return STT
     STT.stop()                                                     # обрали іншу модель — інший процес
-    nvidia = os.name == "nt" and Path(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "nvcuda.dll").is_file()   # драйвер NVIDIA — видно й без бібліотек
-    want_cuda = nvidia and STT.gpu_failures < 2 and not has_cuda_libs()
-    if libs_missing(STT_LIBS) or want_cuda or not any(f for d in model_dirs(model) for f in d.rglob("model.bin")): prepare_stt(model, want_cuda)
-    return start_worker(model)
+    gpu = gpu_backend()
+    if gpu == "vulkan":
+        try: wcpp.prepare(model)
+        except Cancelled: raise
+        except Exception as e:                                     # без інтернету, чи архіву whisper.cpp ще немає в релізі — повільніше, але працює
+            print(datetime.now(), "whisper.cpp не завантажено, розпізнаю на процесорі:", ascii(e)); STT.gpu_failures, gpu = 2, None
+    if gpu != "vulkan": need_fw(model, gpu == "cuda" and os.name == "nt")
+    return start_worker(model, gpu)
 
 def stt_run(pcm, lang, tick):
     """Шматок аудіо → речення зі словами. Процес на відеокарті впав — ще раз (скидання драйвера буває разове), потім на процесорі."""
@@ -103,7 +122,7 @@ def stt_run(pcm, lang, tick):
         try: return w.transcribe(pcm, lang, tick)
         except ChildProcessError as e:
             print(datetime.now(), "stt:", w.device, ascii(e)); STT.stop()
-            if w.device != "cuda": raise RuntimeError("Розпізнавання мови аварійно зупинилось") from e
+            if w.device not in GPU: raise RuntimeError("Розпізнавання мови аварійно зупинилось") from e
             STT.gpu_failures += 1
             report("stt", "Збій відеокарти — продовжую" + (" на процесорі" if STT.gpu_failures >= 2 else ""), None)
     raise RuntimeError("Розпізнавання мови аварійно зупинилось")
@@ -112,6 +131,7 @@ def stt_worker(device, model):
     """Окремий процес: модель у пам'яті, завдання — рядки JSON у stdin, відповіді — у stdout."""
     out, sys.stdout = sys.stdout, sys.stderr                  # сторонні print-и бібліотек не ламають протокол
     send = lambda m: (out.write(json.dumps(m) + "\n"), out.flush())
+    if device == "vulkan": return vulkan_worker(model, send)
     try:
         from faster_whisper import WhisperModel
         m = WhisperModel(model, device=device, compute_type="float16" if device == "cuda" else "int8", download_root=str(MODELS))
@@ -125,6 +145,16 @@ def stt_worker(device, model):
             res = []
             for sg in segs: res.append([sg.text.strip(), sg.start, sg.end, [[w.word.strip(), w.start, w.end] for w in sg.words]]); send({"tick": sg.end})
             send({"result": res})
+        except Exception as e: send({"error": str(e)[:300]})
+
+def vulkan_worker(model, send):
+    """Те саме, але кожне завдання — whisper-cli на відеокарті (Vulkan). Він упав — падає й процес: програма спробує ще раз або процесор."""
+    try: gpu = wcpp.probe(model, sys.stderr); print(datetime.now(), "stt: whisper.cpp на", gpu, flush=True)
+    except Exception as e: return send({"error": str(e)[:300]})
+    send({"ready": "vulkan", "gpu": gpu})
+    for line in sys.stdin:
+        try: job = json.loads(line); send({"result": wcpp.transcribe(model, job["pcm"], job["lang"], lambda t: send({"tick": t}), sys.stderr)})
+        except wcpp.GpuCrash as e: print(datetime.now(), "stt:", e, flush=True); os._exit(3)
         except Exception as e: send({"error": str(e)[:300]})
 
 def whisper(src, t0, t1, lang, tick, na, track=None):
